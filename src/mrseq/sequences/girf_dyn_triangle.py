@@ -79,7 +79,7 @@ def girf_triangle_kernel(
     seq = pp.Sequence(system=system)
 
     # Create and set sinc pulse parameters
-    rf, gsl, gsl_r = pp.make_sinc_pulse(
+    rf, gz, gz_r = pp.make_sinc_pulse(
         flip_angle=rf_flip_angle / 180 * np.pi,
         delay=system.rf_dead_time,
         duration=rf_duration,
@@ -125,13 +125,13 @@ def girf_triangle_kernel(
                         amp = amp_fac * system.max_slew * rise_time_val
 
                         # Set RF frequency offset for current slice
-                        rf.freq_offset = gsl.amplitude * slice_pos_val
-                        gsl.channel = grad_channel
-                        gsl_r.channel = grad_channel
+                        rf.freq_offset = gz.amplitude * slice_pos_val
+                        gz.channel = grad_channel
+                        gz_r.channel = grad_channel
 
                         # Add RF pulse with slice selection
-                        seq.add_block(rf, gsl, avg_label, seg_label, grad_label, slice_label, amp_fac_label)
-                        seq.add_block(gsl_r)
+                        seq.add_block(rf, gz, avg_label, seg_label, grad_label, slice_label, amp_fac_label)
+                        seq.add_block(gz_r)
 
                         # Add eddy current compensation delay
                         seq.add_block(pp.make_delay(eddy_current_delay))
@@ -171,6 +171,7 @@ def girf_triangle_kernel(
 def main(
     system: pp.Opts | None = None,
     n_avg: int = 9,
+    n_triangle_gradients: int = 12,
     tr: float = 2.0,
     slice_thickness: float = 1.5e-3,
     slice_pos: list[float] | None = None,
@@ -194,6 +195,8 @@ def main(
         PyPulseq system limits object. Uses default system if None.
     n_avg
         Number of averages.
+     n_triangle_gradients
+        Number of triangular gradients.
     tr
         Repetition time (in seconds).
     slice_thickness
@@ -236,8 +239,13 @@ def main(
     # Define sequence parameters
     g_amplitude_coeff = [-1.0, 0.0]  # amplitude coefficients for gradient encoding
     eddy_current_delay = 10e-6  # eddy current compensation delay [s]
-    rise_times = [5e-5, 6e-5, 7e-5, 8e-5, 9e-5, 1e-4, 1.1e-4, 1.2e-4, 1.3e-4, 1.4e-4, 1.5e-4, 1.6e-4]  # rise times [s]
     gradient_pre_emphasis_delay = 50e-6
+
+    rise_times = [system.max_grad * val / system.max_slew for val in np.linspace(0.15, 0.75, n_triangle_gradients)]
+    rise_times = [round_to_raster(rt, system.grad_raster_time, 'ceil') for rt in rise_times]
+
+    if (max(rise_times) * 2 + gradient_pre_emphasis_delay) > adc_duration:
+        raise ValueError('ADC will not cover the longest gradient.')
 
     # Define sequence filename
     filename = f'{Path(__file__).stem}'

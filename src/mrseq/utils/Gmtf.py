@@ -499,19 +499,17 @@ class Gmtf:
         """
         # Load k-space data, sort into correct dimensions and combine to single coil
         kdata = KData.from_file(mrd_file, trajectory=KTrajectoryCartesian())
-        idx = np.lexsort(
-            (
-                kdata.header.acq_info.idx.phase.squeeze(),
-                kdata.header.acq_info.idx.repetition.squeeze(),
-                kdata.header.acq_info.idx.average.squeeze(),
-            )
-        )
+
+        names = ('slice', 'phase', 'repetition', 'average')
+        keys = np.broadcast_arrays(*(np.asarray(getattr(kdata.header.acq_info.idx, name)) for name in names))
+        idx = np.lexsort([key.reshape(-1) for key in keys])
         kdata_sorted = kdata[idx.tolist()]
         kdata_sorted = kdata_sorted.rearrange(
-            '(avg rep ph) ... -> avg rep ph ...',
+            '(avg rep ph slice) ... -> avg rep ph slice ...',
             rep=int(kdata.header.acq_info.idx.repetition.max()) + 1,
             avg=int(kdata.header.acq_info.idx.average.max()) + 1,
             ph=int(kdata.header.acq_info.idx.phase.max()) + 1,
+            slice=int(kdata.header.acq_info.idx.slice.max()) + 1,
         )
         kdata_single_coil = kdata_sorted.compress_coils(n_compressed_coils=1).data.squeeze().numpy()
 
@@ -532,9 +530,13 @@ class Gmtf:
         phase_difference = np.unwrap(np.unwrap(phase_difference))
         phase_mean = phase_difference.mean(axis=0)
 
+        if len(np.atleast_1d(slice_pos)) == 2:
+            phase_mean = (phase_mean[:, 0] / slice_pos[0] + phase_mean[:, 1] / slice_pos[1]) / 2
+        else:
+            phase_mean /= slice_pos
+
         # Calculate gradient from phase
-        scale = slice_pos * gamma * dwell_time
-        grad_output_mean = np.diff(phase_mean, axis=-1) / scale
+        grad_output_mean = np.diff(phase_mean, axis=-1) / (gamma * dwell_time)
         # Shift by one to account for shift due to difference calculation
         grad_output_mean = np.roll(grad_output_mean, 1, axis=-1)
 
@@ -605,7 +607,7 @@ class Gmtf:
         plt.show()
 
     def correct_gradients(
-        self, seq_file_or_object: str | Path | pp.Sequence, freq_threshold: float | None = None
+        self, seq_file_or_object: str | Path | pp.Sequence, frequency_threshold: float | None = None
     ) -> np.ndarray:
         """
         Apply GMTF-based correction to the gradient waveforms in a Pulseq sequence file, and output new trajectory.
@@ -614,7 +616,7 @@ class Gmtf:
         ----------
         seq_file
             Path to the input Pulseq (.seq) file whose gradient waveform (x, y, z) should be corrected.
-        freq_threshold
+        frequency_threshold
             Frequency (Hz) above which the GMTF-based correction is not applied (e.g. to avoid amplifying noise or
             unreliable GMTF estimates at high frequencies).
 
@@ -628,13 +630,22 @@ class Gmtf:
             seq = pp.Sequence()
             seq.read(str(seq_file_or_object))
 
-        if freq_threshold:
-            print('Not implemented')
-        gradient_waveform_corrected = apply_gmtf_to_sequence(seq, self)
-        gradient_waveform_pp_corrected = convert_waveforms_to_ppoly(gradient_waveform_corrected)
+        if frequency_threshold:
+            mask = (self.frequency > -frequency_threshold) & (self.frequency < frequency_threshold)
+            gmtf_thresholded = np.where(mask, self.gmtf, 0)
+            gmtf_corr = Gmtf(
+                gmtf_z=gmtf_thresholded[2],
+                gmtf_y=gmtf_thresholded[1],
+                gmtf_x=gmtf_thresholded[0],
+                frequency=self.frequency,
+            )
+        else:
+            gmtf_corr = self
+        gradient_waveform_corrected = apply_gmtf_to_sequence(seq, gmtf_corr)
+        gradient_waveform_pp_corrected_blocks = convert_waveforms_to_ppoly(gradient_waveform_corrected)
 
         k_traj_adc, _k_traj, _t_excitation, _t_refocusing, _t_adc = calc_kspace_from_grad_waveforms(
-            gradient_waveform_pp_corrected, seq
+            gradient_waveform_pp_corrected_blocks, seq
         )
 
         return k_traj_adc
