@@ -170,9 +170,9 @@ def girf_triangle_kernel(
 
 def main(
     system: pp.Opts | None = None,
-    n_avg: int = 9,
+    n_avg: int = 5,
     n_triangle_gradients: int = 12,
-    tr: float = 2.0,
+    tr: float = 1.0,
     slice_thickness: float = 1.5e-3,
     slice_pos: list[float] | None = None,
     show_plots: bool = True,
