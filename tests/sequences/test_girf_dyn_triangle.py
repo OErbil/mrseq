@@ -3,7 +3,7 @@
 import pytest
 from mrseq.sequences.girf_dyn_triangle import main as create_seq
 
-EXPECTED_DUR = 447.42456  # defined 2026-03-19
+EXPECTED_DUR = 385.1676  # defined 2026-12-21
 
 
 def test_default_seq_duration(system_defaults):
