@@ -6,8 +6,6 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 import numpy as np
 import pypulseq as pp
-from mrpro.data import KData
-from mrpro.data.traj_calculators import KTrajectoryCartesian
 from pypulseq import eps
 from scipy.interpolate import PPoly
 
@@ -497,6 +495,12 @@ class Gmtf:
             A new GMTF instance containing the computed gradient modulation transfer function and associated frequency
             vector for the x, y, and z axes.
         """
+        try:
+            from mrpro.data import KData
+            from mrpro.data.traj_calculators import KTrajectoryCartesian
+        except ImportError as e:
+            raise ImportError('This feature needs mrpro. Install it with: pip install mrpro') from e
+
         # Load k-space data, sort into correct dimensions and combine to single coil
         kdata = KData.from_file(mrd_file, trajectory=KTrajectoryCartesian())
 
